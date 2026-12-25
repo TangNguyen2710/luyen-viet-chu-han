@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Search, Sparkles } from 'lucide-react';
 import { RADICALS } from '../data/radicals';
+import { matchesSearchQuery } from '../utils/pinyinSearch';
 
 const STROKE_COUNTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
@@ -23,8 +24,13 @@ export default function RadicalsExplorer({ initialSearch, onPracticeChar }) {
       if (onlyCommon && !r.common) return false;
       if (strokeFilter > 0 && r.strokes !== strokeFilter) return false;
       if (!q) return true;
-      const hay = `${r.id} ${r.char} ${r.variants.join(' ')} ${r.hanViet} ${r.pinyin} ${r.meaning} ${r.examples.join(' ')}`.toLowerCase();
-      return hay.includes(q);
+      return matchesSearchQuery(q, {
+        word: `${r.char} ${r.variants.join(' ')}`,
+        pinyinText: r.pinyin,
+        meaning: r.meaning,
+        hanViet: r.hanViet,
+        extra: `${r.id} ${r.examples.join(' ')}`,
+      });
     });
   }, [query, onlyCommon, strokeFilter]);
 
@@ -76,7 +82,7 @@ export default function RadicalsExplorer({ initialSearch, onPracticeChar }) {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Tìm bộ thủ theo chữ (氵), Hán Việt (Thủy), hoặc nghĩa (nước, người, lửa)..."
+              placeholder="Tìm bộ thủ theo chữ (氵), Pinyin không dấu (shui, ren, nv), Hán Việt hoặc nghĩa (nuoc, lua)..."
             />
           </div>
         </div>

@@ -25,6 +25,7 @@ import { loadCharData, speakChinese } from '../utils/hanziLoader';
 import { CHAR_INFO_MAP, extractHanziChars } from '../data/vocabulary';
 import { RADICAL_BY_CHAR } from '../data/radicals';
 import { classifyStrokeFromMedians } from '../data/strokes';
+import { matchesSearchQuery, searchCharsByPinyin } from '../utils/pinyinSearch';
 import StrokeBreakdown from './StrokeBreakdown';
 import FreehandPad from './FreehandPad';
 
@@ -85,8 +86,42 @@ export default function WritingStudio({
     lastFeedback: '',
   });
 
-  // Quick lookup bar input
+  // Quick lookup bar input + live Pinyin suggestions
   const [quickInput, setQuickInput] = useState('');
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const lookupRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (ev) => {
+      if (lookupRef.current && !lookupRef.current.contains(ev.target)) {
+        setShowSuggestions(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const vocabMatches = useMemo(() => {
+    const q = quickInput.trim();
+    if (!q || !recentWords?.length) return [];
+    return recentWords
+      .filter((w) =>
+        matchesSearchQuery(q, {
+          word: w.word,
+          pinyinText: w.pinyin,
+          meaning: w.meaning,
+          hanViet: w.hanViet,
+          extra: w.category,
+        })
+      )
+      .slice(0, 6);
+  }, [quickInput, recentWords]);
+
+  const pinyinCharMatches = useMemo(() => {
+    const q = quickInput.trim();
+    if (!q) return [];
+    return searchCharsByPinyin(q, 14);
+  }, [quickInput]);
 
   const writerContainerRef = useRef(null);
   const writerRef = useRef(null);
@@ -363,23 +398,103 @@ export default function WritingStudio({
   const handleQuickSubmit = (e) => {
     e.preventDefault();
     const cleaned = extractHanziChars(quickInput).join('');
-    if (!cleaned) return;
-    onQuickLookup(cleaned);
-    setQuickInput('');
+    if (cleaned) {
+      onQuickLookup(cleaned);
+      setQuickInput('');
+      setShowSuggestions(false);
+      return;
+    }
+    if (vocabMatches.length > 0) {
+      onSelectWord(vocabMatches[0]);
+      setQuickInput('');
+      setShowSuggestions(false);
+      return;
+    }
+    if (pinyinCharMatches.length > 0) {
+      const first = pinyinCharMatches[0];
+      onQuickLookup(first.char, first.meaning ? `${first.meaning}${first.hanViet ? ` (${first.hanViet})` : ''}` : `Âm Pinyin: ${first.pinyin}`);
+      setQuickInput('');
+      setShowSuggestions(false);
+    }
   };
 
   return (
     <div>
-      {/* Thanh tra nhanh bất kỳ chữ Hán nào */}
-      <form className="quick-lookup" onSubmit={handleQuickSubmit}>
+      {/* Thanh tra nhanh bằng Chữ Hán, Pinyin không dấu hoặc nghĩa tiếng Việt */}
+      <form className="quick-lookup" onSubmit={handleQuickSubmit} ref={lookupRef}>
         <div className="quick-lookup-input-wrap">
           <Search size={18} color="var(--ink-muted)" />
           <input
             type="text"
             value={quickInput}
-            onChange={(e) => setQuickInput(e.target.value)}
-            placeholder="Nhập bất kỳ chữ/từ tiếng Trung nào để xem nét & tập viết ngay (VD: 幸福, 咖啡, 我爱你)..."
+            onFocus={() => setShowSuggestions(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setShowSuggestions(false);
+            }}
+            onChange={(e) => {
+              setQuickInput(e.target.value);
+              setShowSuggestions(true);
+            }}
+            placeholder="Nhập chữ Hán, Pinyin không dấu (VD: nihao, xuexi, ai, shui) hoặc nghĩa tiếng Việt..."
           />
+
+          {showSuggestions && quickInput.trim() && (vocabMatches.length > 0 || pinyinCharMatches.length > 0) && (
+            <div className="quick-lookup-dropdown">
+              {vocabMatches.length > 0 && (
+                <div className="suggestion-section">
+                  <div className="suggestion-section-title">Trong kho từ vựng của bạn</div>
+                  {vocabMatches.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      className="suggestion-word-row"
+                      onClick={() => {
+                        onSelectWord(w);
+                        setQuickInput('');
+                        setShowSuggestions(false);
+                      }}
+                    >
+                      <span className="hanzi suggestion-word-hanzi">{w.word}</span>
+                      <span className="suggestion-word-py">{w.pinyin}</span>
+                      <span className="suggestion-word-meaning">{w.meaning}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {pinyinCharMatches.length > 0 && (
+                <div className="suggestion-section">
+                  <div className="suggestion-section-title">Chữ Hán theo âm Pinyin (bấm để luyện viết ngay)</div>
+                  <div className="suggestion-char-grid">
+                    {pinyinCharMatches.map((item) => (
+                      <button
+                        key={item.char}
+                        type="button"
+                        className="suggestion-char-btn"
+                        onClick={() => {
+                          onQuickLookup(
+                            item.char,
+                            item.meaning
+                              ? `${item.meaning}${item.hanViet ? ` · Hán Việt: ${item.hanViet}` : ''}`
+                              : `Tra theo Pinyin: ${item.pinyin}`
+                          );
+                          setQuickInput('');
+                          setShowSuggestions(false);
+                        }}
+                        title={`${item.char} (${item.pinyin})${item.meaning ? ` — ${item.meaning}` : ''}`}
+                      >
+                        <span className="hanzi" style={{ fontSize: 22, lineHeight: 1.1 }}>{item.char}</span>
+                        <span style={{ fontSize: 10.5, color: 'var(--vermilion)', fontWeight: 600 }}>{item.pinyin}</span>
+                        {item.hanViet && (
+                          <span style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>{item.hanViet}</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <button type="submit" className="btn btn-primary btn-sm">
           Tập viết ngay

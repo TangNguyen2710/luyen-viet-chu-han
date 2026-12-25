@@ -18,6 +18,7 @@ import {
 import { CATEGORIES, CHAR_INFO_MAP, LEVELS, extractHanziChars } from '../data/vocabulary';
 import { RADICAL_BY_CHAR } from '../data/radicals';
 import { speakChinese } from '../utils/hanziLoader';
+import { matchesSearchQuery } from '../utils/pinyinSearch';
 
 export default function VocabularyLibrary({
   vocabulary,
@@ -55,8 +56,13 @@ export default function VocabularyLibrary({
       if (statusFilter === 'learning' && item.mastered) return false;
 
       if (!q) return true;
-      const hay = `${item.word} ${item.pinyin || ''} ${item.meaning || ''} ${item.hanViet || ''} ${item.category || ''}`.toLowerCase();
-      return hay.includes(q);
+      return matchesSearchQuery(q, {
+        word: item.word,
+        pinyinText: item.pinyin,
+        meaning: item.meaning,
+        hanViet: item.hanViet,
+        extra: item.category,
+      });
     });
   }, [vocabulary, query, category, level, statusFilter]);
 
@@ -126,7 +132,7 @@ export default function VocabularyLibrary({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm theo chữ Hán, Pinyin, nghĩa tiếng Việt, Hán Việt..."
+            placeholder="Tìm bằng chữ Hán, Pinyin không dấu (nihao, ni hao, xuexi) hoặc tiếng Việt..."
           />
         </div>
 
