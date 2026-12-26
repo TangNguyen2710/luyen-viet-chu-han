@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { pinyin } from 'pinyin-pro';
 import { X, Sparkles } from 'lucide-react';
-import { CATEGORIES, CHAR_INFO_MAP, extractHanziChars } from '../data/vocabulary';
+import { CHAR_INFO_MAP, extractHanziChars } from '../data/vocabulary';
+import { EXPANDED_CATEGORIES } from '../data/expandedVocab';
 
-const LEVEL_OPTIONS = ['HSK 1', 'HSK 2', 'HSK 3', 'HSK 4', 'HSK 5', 'HSK 6', 'Thư pháp', 'Tự thêm'];
-const CATEGORY_OPTIONS = CATEGORIES.filter((c) => c !== 'Tất cả');
+const LEVEL_OPTIONS = ['HSK 1', 'HSK 2', 'HSK 3', 'HSK 4', 'HSK 5', 'HSK 6', 'Đời sống', 'Thư pháp', 'Tự thêm'];
+const CATEGORY_OPTIONS = EXPANDED_CATEGORIES.filter((c) => c !== 'Tất cả');
 
 export default function AddWordModal({ open, initialWord, editingItem, onClose, onSave }) {
   const [word, setWord] = useState('');

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { pinyin } from 'pinyin-pro';
 import { PenTool, BookMarked, Grid2X2, Brush, Plus, CheckCircle2, ClipboardCheck } from 'lucide-react';
-import { INITIAL_VOCABULARY, extractHanziChars } from './data/vocabulary';
+import { extractHanziChars } from './data/vocabulary';
+import { FULL_BUILTIN_VOCABULARY } from './data/expandedVocab';
 import WritingStudio from './components/WritingStudio';
 import VocabularyLibrary from './components/VocabularyLibrary';
 import RadicalsExplorer from './components/RadicalsExplorer';
@@ -14,14 +15,42 @@ const STORAGE_KEY = 'macduong_hanzi_vocab_v1';
 function loadSavedVocabulary() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_VOCABULARY;
+    if (!raw) return FULL_BUILTIN_VOCABULARY;
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return FULL_BUILTIN_VOCABULARY;
     }
-    return INITIAL_VOCABULARY;
+
+    // Giữ nguyên mọi từ tự thêm & tiến độ (favorite, mastered, practiceCount) của người dùng,
+    // đồng thời tự động bổ sung toàn bộ kho 750+ từ mở rộng nếu chưa có trong localStorage cũ.
+    const savedByWord = new Map();
+    const customFirst = [];
+
+    for (const item of parsed) {
+      if (!item?.word) continue;
+      savedByWord.set(item.word, item);
+      if (!FULL_BUILTIN_VOCABULARY.some((b) => b.word === item.word)) {
+        customFirst.push(item);
+      }
+    }
+
+    const mergedBuiltins = FULL_BUILTIN_VOCABULARY.map((b) => {
+      const prev = savedByWord.get(b.word);
+      if (!prev) return b;
+      return {
+        ...b,
+        ...prev,
+        // Luôn lấy nghĩa phong phú hơn nếu bản mở rộng có bổ sung nghĩa mới
+        meaning:
+          b.meaning && b.meaning.length > (prev.meaning || '').length && prev.builtin !== false
+            ? b.meaning
+            : prev.meaning || b.meaning,
+      };
+    });
+
+    return [...customFirst, ...mergedBuiltins];
   } catch {
-    return INITIAL_VOCABULARY;
+    return FULL_BUILTIN_VOCABULARY;
   }
 }
 
@@ -60,7 +89,7 @@ export default function App() {
 
   const currentWord = useMemo(() => {
     if (adhocWord) return adhocWord;
-    return vocabulary.find((w) => w.id === selectedWordId) || vocabulary[0] || INITIAL_VOCABULARY[0];
+    return vocabulary.find((w) => w.id === selectedWordId) || vocabulary[0] || FULL_BUILTIN_VOCABULARY[0];
   }, [adhocWord, vocabulary, selectedWordId]);
 
   const handleSelectWordForStudio = (wordItem) => {
@@ -250,13 +279,40 @@ export default function App() {
   };
 
   const handleResetDefaults = () => {
-    if (!window.confirm('Khôi phục lại toàn bộ danh sách từ vựng mẫu ban đầu? (Các từ tự thêm sẽ bị thay thế)')) {
+    if (!window.confirm(`Khôi phục lại toàn bộ kho ${FULL_BUILTIN_VOCABULARY.length} từ vựng chuẩn ban đầu? (Các từ tự thêm sẽ bị thay thế)`)) {
       return;
     }
-    setVocabulary(INITIAL_VOCABULARY);
+    setVocabulary(FULL_BUILTIN_VOCABULARY);
     setAdhocWord(null);
-    setSelectedWordId(INITIAL_VOCABULARY[0].id);
-    showToast('Đã khôi phục bộ từ mẫu ban đầu!');
+    setSelectedWordId(FULL_BUILTIN_VOCABULARY[0].id);
+    showToast(`Đã khôi phục kho ${FULL_BUILTIN_VOCABULARY.length} từ vựng!`);
+  };
+
+  const handleQuickAddDirect = (wordStr, meaningStr) => {
+    const cleaned = extractHanziChars(wordStr).join('');
+    if (!cleaned) return;
+    const existing = vocabulary.find((w) => w.word === cleaned);
+    if (existing) {
+      showToast(`Từ "${cleaned}" đã có trong Kho từ vựng`);
+      return;
+    }
+    const newItem = {
+      id: `v-custom-${Date.now()}`,
+      word: cleaned,
+      pinyin: pinyin(cleaned, { toneType: 'symbol' }),
+      hanViet: '',
+      meaning: meaningStr || 'Từ tra cứu trực tuyến',
+      level: 'Tự thêm',
+      category: 'Tự thêm',
+      mnemonic: '',
+      practiceCount: 0,
+      mastered: false,
+      favorite: true,
+      builtin: false,
+      createdAt: Date.now(),
+    };
+    setVocabulary((prev) => [newItem, ...prev]);
+    showToast(`Đã lưu "${cleaned}" vào Kho từ vựng!`);
   };
 
   const handleInspectRadical = (radical) => {
@@ -370,6 +426,8 @@ export default function App() {
           <VocabularyLibrary
             vocabulary={vocabulary}
             onPracticeWord={handleSelectWordForStudio}
+            onPracticeAdhoc={(w, note) => handleQuickLookup(w, note)}
+            onQuickSaveDirect={handleQuickAddDirect}
             onOpenAddModal={() => handleOpenAddModal('')}
             onEditWord={handleEditWord}
             onDeleteWord={handleDeleteWord}
