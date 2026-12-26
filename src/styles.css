@@ -1781,6 +1781,23 @@ textarea {
   background: rgba(230, 243, 238, 0.48);
 }
 
+.answer-key-table tr.row-reading td {
+  background: var(--vermilion-soft);
+}
+
+.voice-toolbar {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-paper);
+  border: 1px solid var(--border-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .reveal-mask-btn {
   border: 1px dashed var(--border-strong);
   background: var(--bg-paper);

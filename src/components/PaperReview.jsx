@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,6 +11,7 @@ import {
   PenTool,
   Play,
   Pause,
+  Square,
   CheckCircle2,
   XCircle,
   BookOpen,
@@ -21,7 +22,12 @@ import {
 } from 'lucide-react';
 import { HSK_LESSONS } from '../data/hskCourse';
 import { extractHanziChars } from '../data/vocabulary';
-import { speakChinese } from '../utils/hanziLoader';
+import {
+  getVietnameseVoices,
+  speakChinese,
+  speakVietnamese,
+  stopSpeaking,
+} from '../utils/hanziLoader';
 
 function shuffleArray(arr) {
   const copy = [...arr];
@@ -35,33 +41,75 @@ function shuffleArray(arr) {
 export default function PaperReview({ vocabulary, onPracticeWord }) {
   // Nguồn từ: 'hsk1' | 'hsk2' | 'all-hsk' | 'my-vocab'
   const [source, setSource] = useState('hsk1');
-  // Các bài được chọn (mặc định chọn Bài 01 HSK 1 để vào là ôn ngay)
   const [selectedLessonIds, setSelectedLessonIds] = useState(['hsk1-01']);
-  // Chế độ hiển thị: 'card' (Từng từ một) | 'list' (Danh sách toàn bài để chép 1 mạch)
-  const [viewMode, setViewMode] = useState('card');
-  // Thứ tự: false = đúng thứ tự bài (mặc định), true = xáo trộn
+  const [viewMode, setViewMode] = useState('card'); // 'card' | 'list'
   const [shuffled, setShuffled] = useState(false);
   const [shuffleSeed, setShuffleSeed] = useState(0);
 
-  // Tùy chọn hỗ trợ (tắt mặc định để chỉ hiện thuần tiếng Việt)
+  // Tùy chọn hỗ trợ đọc & hiển thị
   const [showCharCountHint, setShowCharCountHint] = useState(false);
-  const [autoSpeak, setAutoSpeak] = useState(false);
+  const [autoReadMode, setAutoReadMode] = useState('off'); // 'off' | 'vi' | 'zh'
+  const [speechRate, setSpeechRate] = useState(0.95);
+  const [readWithNumber, setReadWithNumber] = useState(true);
+  const [repeatTwice, setRepeatTwice] = useState(false);
+  const [viVoices, setViVoices] = useState([]);
+  const [selectedViVoice, setSelectedViVoice] = useState('');
+
+  // Tự động chuyển từ (chế độ Từng từ một)
   const [autoSeconds, setAutoSeconds] = useState(0); // 0 = tắt, 5, 8, 12, 15
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [countdown, setCountdown] = useState(0);
 
-  // Trạng thái thẻ hiện tại (chế độ Từng từ một)
+  // Đọc lần lượt cả bài (chế độ Danh sách)
+  const [listReadingIdx, setListReadingIdx] = useState(-1);
+  const [listDelaySec, setListDelaySec] = useState(8);
+  const listReadingTimerRef = useRef(null);
+  const listRowRefs = useRef({});
+
+  // Trạng thái thẻ hiện tại
   const [currentIndex, setCurrentIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [finished, setFinished] = useState(false);
 
-  // Đánh dấu nhớ / quên trong buổi ôn
-  const [marks, setMarks] = useState({}); // { [itemId]: 'known' | 'forgot' }
+  // Đánh dấu nhớ / quên
+  const [marks, setMarks] = useState({});
   const [onlyForgotMode, setOnlyForgotMode] = useState(false);
 
   // Trạng thái ẩn/hiện đáp án ở chế độ Danh sách
   const [revealAllList, setRevealAllList] = useState(false);
   const [revealedListIds, setRevealedListIds] = useState({});
+
+  // Tải danh sách giọng tiếng Việt từ trình duyệt
+  useEffect(() => {
+    const loadVoices = () => {
+      const list = getVietnameseVoices();
+      setViVoices(list);
+    };
+    loadVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+      return () => {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', loadVoices);
+      };
+    }
+  }, []);
+
+  // Dừng đọc khi rời tab
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+      if (listReadingTimerRef.current) clearTimeout(listReadingTimerRef.current);
+    };
+  }, []);
+
+  const stopListReading = useCallback(() => {
+    if (listReadingTimerRef.current) {
+      clearTimeout(listReadingTimerRef.current);
+      listReadingTimerRef.current = null;
+    }
+    setListReadingIdx(-1);
+    stopSpeaking();
+  }, []);
 
   const visibleLessons = useMemo(() => {
     if (source === 'hsk1') return HSK_LESSONS.filter((l) => l.book === 'HSK 1');
@@ -70,8 +118,8 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
     return [];
   }, [source]);
 
-  // Khi chuyển nguồn từ
   const handleChangeSource = (nextSource) => {
+    stopListReading();
     setSource(nextSource);
     setOnlyForgotMode(false);
     setFinished(false);
@@ -91,10 +139,10 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
     }
   };
 
-  // Chọn 1 bài (bấm thường chọn đúng bài đó; giữ nút "Chọn nhiều" hoặc bấm checkbox)
   const [multiSelect, setMultiSelect] = useState(false);
 
   const handleClickLesson = (lessonId) => {
+    stopListReading();
     setOnlyForgotMode(false);
     setFinished(false);
     setCurrentIndex(0);
@@ -117,6 +165,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
   };
 
   const handleSelectAllVisibleLessons = () => {
+    stopListReading();
     setOnlyForgotMode(false);
     setFinished(false);
     setCurrentIndex(0);
@@ -128,7 +177,6 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
     setSelectedLessonIds(visibleLessons.map((l) => l.id));
   };
 
-  // Danh sách từ gốc theo nguồn & bài đã chọn
   const baseWords = useMemo(() => {
     if (source === 'my-vocab') {
       return vocabulary.map((v, idx) => ({
@@ -161,7 +209,6 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
     return ordered;
   }, [source, vocabulary, visibleLessons, selectedLessonIds]);
 
-  // Danh sách đang ôn (có áp dụng lọc "chỉ từ quên" và xáo trộn nếu bật)
   const activeWords = useMemo(() => {
     let list = onlyForgotMode
       ? baseWords.filter((w) => marks[w.id] === 'forgot')
@@ -175,14 +222,63 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
   const safeIndex = Math.min(currentIndex, Math.max(0, activeWords.length - 1));
   const currentItem = activeWords[safeIndex] || null;
 
-  // Đọc phát âm tự động nếu người dùng bật chế độ nghe - chép chính tả
-  useEffect(() => {
-    if (viewMode === 'card' && autoSpeak && currentItem && !finished) {
-      speakChinese(currentItem.word);
-    }
-  }, [viewMode, autoSpeak, currentItem?.id, safeIndex, finished]);
+  // Hàm đọc tiếng Việt cho 1 mục từ
+  const readVietnameseItem = useCallback(
+    (item, indexZeroBased, onEnd) => {
+      if (!item) return;
+      const prefix = readWithNumber ? `Số ${indexZeroBased + 1}. ` : '';
+      speakVietnamese(`${prefix}${item.meaning}`, {
+        rate: speechRate,
+        voiceURI: selectedViVoice,
+        repeat: repeatTwice ? 2 : 1,
+        repeatDelayMs: 1100,
+        onEnd,
+      });
+    },
+    [readWithNumber, speechRate, selectedViVoice, repeatTwice]
+  );
 
-  // Hẹn giờ tự động chuyển từ (cho phép rảnh tay cầm bút viết vào giấy)
+  // Tự động đọc khi đổi từ ở chế độ Từng từ một
+  useEffect(() => {
+    if (viewMode !== 'card' || !currentItem || finished) return;
+    if (autoReadMode === 'vi') {
+      readVietnameseItem(currentItem, safeIndex);
+    } else if (autoReadMode === 'zh') {
+      speakChinese(currentItem.word, {
+        rate: Math.min(1, speechRate),
+        repeat: repeatTwice ? 2 : 1,
+      });
+    }
+  }, [viewMode, autoReadMode, currentItem?.id, safeIndex, finished, readVietnameseItem, speechRate, repeatTwice]);
+
+  // Đọc lần lượt cả bài ở chế độ Danh sách
+  const startListReadingFrom = useCallback(
+    (startIdx) => {
+      if (!activeWords.length) return;
+      stopListReading();
+
+      const step = (idx) => {
+        if (idx >= activeWords.length) {
+          setListReadingIdx(-1);
+          return;
+        }
+        setListReadingIdx(idx);
+        const rowEl = listRowRefs.current[idx];
+        rowEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+        readVietnameseItem(activeWords[idx], idx, () => {
+          listReadingTimerRef.current = setTimeout(() => {
+            step(idx + 1);
+          }, listDelaySec * 1000);
+        });
+      };
+
+      step(startIdx);
+    },
+    [activeWords, listDelaySec, readVietnameseItem, stopListReading]
+  );
+
+  // Hẹn giờ tự chuyển từ ở chế độ Từng từ một
   useEffect(() => {
     if (viewMode !== 'card' || !isAutoPlaying || autoSeconds <= 0 || finished || !activeWords.length) {
       return;
@@ -191,7 +287,6 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
     const interval = setInterval(() => {
       setCountdown((prev) => {
         if (prev <= 1) {
-          // Chuyển sang từ tiếp theo hoặc kết thúc
           setRevealed(false);
           setCurrentIndex((idx) => {
             if (idx + 1 >= activeWords.length) {
@@ -209,7 +304,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
     return () => clearInterval(interval);
   }, [viewMode, isAutoPlaying, autoSeconds, finished, activeWords.length]);
 
-  // Phím tắt tiện tay khi ôn từng từ
+  // Phím tắt tiện tay
   useEffect(() => {
     if (viewMode !== 'card' || finished || !activeWords.length) return;
     const onKeyDown = (e) => {
@@ -223,6 +318,9 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
       } else if (e.key === 'h' || e.key === 'H' || e.key === 'Enter') {
         e.preventDefault();
         setRevealed((r) => !r);
+      } else if ((e.key === 'r' || e.key === 'R') && currentItem) {
+        e.preventDefault();
+        readVietnameseItem(currentItem, safeIndex);
       } else if (e.key === '1' && currentItem) {
         setMarks((m) => ({ ...m, [currentItem.id]: 'known' }));
       } else if (e.key === '2' && currentItem) {
@@ -231,9 +329,10 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewMode, finished, activeWords.length, safeIndex, currentItem]);
+  }, [viewMode, finished, activeWords.length, safeIndex, currentItem, readVietnameseItem]);
 
   const handlePrev = () => {
+    stopSpeaking();
     setRevealed(false);
     setFinished(false);
     setCurrentIndex((i) => Math.max(0, i - 1));
@@ -241,6 +340,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
   };
 
   const handleNext = () => {
+    stopSpeaking();
     setRevealed(false);
     if (safeIndex + 1 >= activeWords.length) {
       setFinished(true);
@@ -252,6 +352,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
   };
 
   const handleRestart = (forgotOnly = false) => {
+    stopSpeaking();
     setOnlyForgotMode(forgotOnly);
     setCurrentIndex(0);
     setRevealed(false);
@@ -270,6 +371,10 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
     } else {
       setCountdown(sec);
       setIsAutoPlaying(true);
+      // Nếu người dùng bật tự chuyển mà đang tắt tự đọc, tự bật đọc tiếng Việt để rảnh tay tối đa
+      if (autoReadMode === 'off') {
+        setAutoReadMode('vi');
+      }
     }
   };
 
@@ -302,20 +407,22 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
           <div>
             <h2 style={{ margin: 0, fontSize: 19, display: 'flex', alignItems: 'center', gap: 8 }}>
               <BookOpen size={20} color="var(--vermilion)" />
-              <span>Ôn tập ghi giấy · Nhìn tiếng Việt viết chữ Hán</span>
+              <span>Ôn tập ghi giấy · Nhìn & nghe tiếng Việt viết chữ Hán</span>
               <span className="pill pill-red">{activeWords.length} từ</span>
             </h2>
             <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-              Chỉ hiện nghĩa tiếng Việt theo đúng thứ tự giáo trình HSK 1–2 (24 bài · 480 mục từ) để em tự nhớ và viết ra giấy, viết xong mới bật đáp án dò lại.
+              Chỉ hiện và đọc to nghĩa tiếng Việt theo đúng thứ tự giáo trình HSK 1–2 (24 bài · 480 mục từ) để em tự nhớ và ghi ra giấy, xong rồi mới bật đáp án dò lại.
             </p>
           </div>
 
-          {/* Chọn chế độ hiển thị */}
           <div className="segmented">
             <button
               type="button"
               className={viewMode === 'card' ? 'active' : ''}
-              onClick={() => setViewMode('card')}
+              onClick={() => {
+                stopListReading();
+                setViewMode('card');
+              }}
             >
               <SquareStack size={14} />
               Từng từ một
@@ -324,6 +431,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
               type="button"
               className={viewMode === 'list' ? 'active' : ''}
               onClick={() => {
+                stopSpeaking();
                 setViewMode('list');
                 setIsAutoPlaying(false);
               }}
@@ -331,6 +439,82 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
               <List size={14} />
               Danh sách toàn bài
             </button>
+          </div>
+        </div>
+
+        {/* Thanh cài đặt giọng đọc tiếng Việt chung cho cả 2 chế độ */}
+        <div className="voice-toolbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-primary)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Volume2 size={15} color="var(--vermilion)" />
+              Giọng đọc:
+            </span>
+
+            {viewMode === 'card' && (
+              <select
+                className="form-control"
+                style={{ width: 'auto', padding: '5px 9px', fontSize: 12.5 }}
+                value={autoReadMode}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAutoReadMode(val);
+                  if (val === 'off') stopSpeaking();
+                }}
+                title="Chọn tự động đọc khi sang từ mới"
+              >
+                <option value="off">Tự đọc: Tắt (bấm nút để nghe)</option>
+                <option value="vi">Tự đọc: Tiếng Việt (khuyên dùng)</option>
+                <option value="zh">Tự đọc: Tiếng Trung (chính tả)</option>
+              </select>
+            )}
+
+            <select
+              className="form-control"
+              style={{ width: 'auto', padding: '5px 9px', fontSize: 12.5 }}
+              value={speechRate}
+              onChange={(e) => setSpeechRate(Number(e.target.value))}
+              title="Tốc độ đọc"
+            >
+              <option value={0.78}>Tốc độ: Chậm</option>
+              <option value={0.95}>Tốc độ: Vừa</option>
+              <option value={1.15}>Tốc độ: Nhanh</option>
+            </select>
+
+            {viVoices.length > 1 && (
+              <select
+                className="form-control"
+                style={{ width: 'auto', maxWidth: 190, padding: '5px 9px', fontSize: 12.5 }}
+                value={selectedViVoice}
+                onChange={(e) => setSelectedViVoice(e.target.value)}
+                title="Chọn giọng đọc tiếng Việt"
+              >
+                <option value="">Giọng Việt mặc định</option>
+                {viVoices.map((v) => (
+                  <option key={v.voiceURI} value={v.voiceURI}>
+                    {v.name.replace(/Microsoft |Online \(Natural\) - Vietnamese \(Vietnam\)/g, '').trim() || v.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+            <label className="toggle-label">
+              <input
+                type="checkbox"
+                checked={readWithNumber}
+                onChange={(e) => setReadWithNumber(e.target.checked)}
+              />
+              Đọc kèm số thứ tự
+            </label>
+            <label className="toggle-label">
+              <input
+                type="checkbox"
+                checked={repeatTwice}
+                onChange={(e) => setRepeatTwice(e.target.checked)}
+              />
+              Đọc lặp 2 lần
+            </label>
           </div>
         </div>
 
@@ -381,12 +565,12 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
               type="button"
               className={`btn btn-sm ${!shuffled ? 'btn-soft-red' : ''}`}
               onClick={() => {
+                stopListReading();
                 setShuffled(false);
                 setCurrentIndex(0);
                 setRevealed(false);
                 setFinished(false);
               }}
-              title="Hiện đúng theo thứ tự từ trong giáo trình"
             >
               <ListOrdered size={14} />
               Đúng thứ tự
@@ -395,13 +579,13 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
               type="button"
               className={`btn btn-sm ${shuffled ? 'btn-soft-red' : ''}`}
               onClick={() => {
+                stopListReading();
                 setShuffled(true);
                 setShuffleSeed((s) => s + 1);
                 setCurrentIndex(0);
                 setRevealed(false);
                 setFinished(false);
               }}
-              title="Trộn ngẫu nhiên thứ tự từ"
             >
               <Shuffle size={14} />
               Trộn ngẫu nhiên
@@ -409,7 +593,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
           </div>
         </div>
 
-        {/* Bộ chọn bài học trong HSK 1 / HSK 2 */}
+        {/* Bộ chọn bài học */}
         {source !== 'my-vocab' && (
           <div className="lesson-picker-wrap">
             <div className="lesson-picker-bar">
@@ -460,7 +644,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
         )}
       </div>
 
-      {/* NỘI DUNG CHÍNH: CHẾ ĐỘ 1 — TỪNG TỪ MỘT ĐỂ GHI VÀO GIẤY */}
+      {/* CHẾ ĐỘ 1 — TỪNG TỪ MỘT */}
       {viewMode === 'card' && (
         <div>
           {activeWords.length === 0 ? (
@@ -469,7 +653,6 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
               <div>Chưa có từ nào trong danh sách ôn tập.</div>
             </div>
           ) : finished ? (
-            /* Bảng tổng kết & dò đáp án cuối buổi */
             <div className="card card-padded">
               <div
                 style={{
@@ -487,7 +670,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                     Hoàn thành lượt ôn {activeWords.length} từ!
                   </h2>
                   <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                    Dưới đây là toàn bộ đáp án theo đúng thứ tự vừa hiện để em đối chiếu lại với tờ giấy của mình. Bấm vào bất kỳ từ nào để luyện viết nét!
+                    Dưới đây là toàn bộ đáp án theo đúng thứ tự vừa hiện để em đối chiếu lại với tờ giấy của mình.
                   </p>
                 </div>
 
@@ -560,7 +743,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                                 className="btn btn-ghost btn-icon"
                                 style={{ width: 30, height: 30 }}
                                 onClick={() => speakChinese(item.word)}
-                                title="Nghe phát âm"
+                                title="Nghe tiếng Trung"
                               >
                                 <Volume2 size={15} />
                               </button>
@@ -568,7 +751,6 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                                 type="button"
                                 className="btn btn-sm"
                                 onClick={() => onPracticeWord(item)}
-                                title="Mở trong Studio luyện viết nét"
                               >
                                 <PenTool size={13} />
                                 Luyện viết
@@ -583,9 +765,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
               </div>
             </div>
           ) : (
-            /* Thẻ lớn chỉ hiện nghĩa tiếng Việt */
             <div className="card review-card-stage">
-              {/* Thanh tiến độ */}
               <div className="review-progress-track">
                 <div
                   className="review-progress-fill"
@@ -607,7 +787,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                   {currentItem.extended && <span className="pill pill-amber">* Từ mở rộng</span>}
                 </div>
 
-                {/* Hẹn giờ tự động chuyển từ cho rảnh tay ghi giấy */}
+                {/* Hẹn giờ tự chuyển từ */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Tự chuyển:</span>
                   <select
@@ -635,7 +815,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                 </div>
               </div>
 
-              {/* PHẦN TRUNG TÂM: CHỈ HIỆN NGHĨA TIẾNG VIỆT */}
+              {/* PHẦN TRUNG TÂM: NGHĨA TIẾNG VIỆT + NÚT ĐỌC TIẾNG VIỆT */}
               <div className="review-prompt-body">
                 <div className="review-prompt-label">Viết chữ Hán tương ứng ra giấy</div>
                 <div className="review-vi-word">{currentItem.meaning}</div>
@@ -648,8 +828,32 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                   </div>
                 )}
 
-                {/* Khu vực đáp án (ẩn mặc định, chỉ hiện khi bấm Xem đáp án) */}
-                {revealed ? (
+                {/* Nút đọc tiếng Việt nổi bật ngay trên thẻ */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 22, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-soft-red"
+                    onClick={() => readVietnameseItem(currentItem, safeIndex)}
+                    title="Đọc to nghĩa tiếng Việt (phím R)"
+                  >
+                    <Volume2 size={17} />
+                    Đọc tiếng Việt (R)
+                  </button>
+
+                  {!revealed && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => setRevealed(true)}
+                    >
+                      <Eye size={16} />
+                      Xem đáp án (H)
+                    </button>
+                  )}
+                </div>
+
+                {/* Đáp án (chỉ hiện khi bấm Xem đáp án) */}
+                {revealed && (
                   <div className="review-answer-box">
                     <div className="review-answer-hanzi hanzi">{currentItem.word}</div>
                     <div className="review-answer-pinyin">{currentItem.pinyin}</div>
@@ -660,7 +864,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                         onClick={() => speakChinese(currentItem.word)}
                       >
                         <Volume2 size={14} />
-                        Nghe phát âm
+                        Nghe tiếng Trung
                       </button>
                       <button
                         type="button"
@@ -668,20 +872,9 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                         onClick={() => onPracticeWord(currentItem)}
                       >
                         <PenTool size={14} />
-                        Xem nét & tập viết chữ này
+                        Xem nét & tập viết
                       </button>
                     </div>
-                  </div>
-                ) : (
-                  <div style={{ marginTop: 22 }}>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => setRevealed(true)}
-                    >
-                      <Eye size={15} />
-                      Xem đáp án (phím H)
-                    </button>
                   </div>
                 )}
               </div>
@@ -753,27 +946,17 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
 
               {/* Tùy chọn phụ & phím tắt */}
               <div className="review-sub-options">
-                <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                  <label className="toggle-label">
-                    <input
-                      type="checkbox"
-                      checked={showCharCountHint}
-                      onChange={(e) => setShowCharCountHint(e.target.checked)}
-                    />
-                    Hiện gợi ý số chữ Hán
-                  </label>
-                  <label className="toggle-label">
-                    <input
-                      type="checkbox"
-                      checked={autoSpeak}
-                      onChange={(e) => setAutoSpeak(e.target.checked)}
-                    />
-                    Tự đọc tiếng Trung (nghe – chép chính tả)
-                  </label>
-                </div>
+                <label className="toggle-label">
+                  <input
+                    type="checkbox"
+                    checked={showCharCountHint}
+                    onChange={(e) => setShowCharCountHint(e.target.checked)}
+                  />
+                  Hiện gợi ý số chữ Hán
+                </label>
 
                 <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                  Phím tắt: <code>Space</code> / <code>→</code> sang từ mới · <code>←</code> quay lại · <code>H</code> xem đáp án
+                  Phím tắt: <code>Space</code> / <code>→</code> sang từ mới · <code>R</code> đọc tiếng Việt · <code>H</code> xem đáp án
                 </div>
               </div>
             </div>
@@ -781,7 +964,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
         </div>
       )}
 
-      {/* NỘI DUNG CHÍNH: CHẾ ĐỘ 2 — DANH SÁCH TOÀN BÀI CHỈ HIỆN TIẾNG VIỆT */}
+      {/* CHẾ ĐỘ 2 — DANH SÁCH TOÀN BÀI CÓ ĐỌC LẦN LƯỢT */}
       {viewMode === 'list' && (
         <div className="card card-padded">
           <div
@@ -799,19 +982,55 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                 Đề chép giấy theo thứ tự ({activeWords.length} từ)
               </strong>
               <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                Cột Chữ Hán & Pinyin đang được che kín. Em chép lần lượt từ 01 đến hết ra giấy rồi bấm nút bên phải để dò đáp án.
+                Bấm <strong>Đọc lần lượt cả bài</strong> để máy đọc từng từ tiếng Việt cho em ghi vào giấy, hoặc bấm biểu tượng loa ở từng dòng.
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <label className="toggle-label" style={{ fontSize: 12.5, marginRight: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <select
+                className="form-control"
+                style={{ width: 'auto', padding: '6px 9px', fontSize: 12.5 }}
+                value={listDelaySec}
+                onChange={(e) => setListDelaySec(Number(e.target.value))}
+                title="Thời gian nghỉ giữa mỗi từ để em kịp viết vào giấy"
+              >
+                <option value={4}>Nghỉ 4 giây / từ</option>
+                <option value={6}>Nghỉ 6 giây / từ</option>
+                <option value={8}>Nghỉ 8 giây / từ</option>
+                <option value={12}>Nghỉ 12 giây / từ</option>
+                <option value={15}>Nghỉ 15 giây / từ</option>
+              </select>
+
+              {listReadingIdx >= 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-soft-red btn-sm"
+                  onClick={stopListReading}
+                >
+                  <Square size={13} fill="currentColor" />
+                  Dừng đọc (đang ở #{listReadingIdx + 1})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-jade btn-sm"
+                  onClick={() => startListReadingFrom(0)}
+                  disabled={!activeWords.length}
+                >
+                  <Volume2 size={15} />
+                  Đọc lần lượt cả bài
+                </button>
+              )}
+
+              <label className="toggle-label" style={{ fontSize: 12.5 }}>
                 <input
                   type="checkbox"
                   checked={showCharCountHint}
                   onChange={(e) => setShowCharCountHint(e.target.checked)}
                 />
-                Hiện số chữ
+                Số chữ
               </label>
+
               <button
                 type="button"
                 className={`btn btn-sm ${revealAllList ? 'btn-soft-red' : 'btn-primary'}`}
@@ -821,7 +1040,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                 }}
               >
                 {revealAllList ? <EyeOff size={15} /> : <Eye size={15} />}
-                {revealAllList ? 'Che lại tất cả đáp án' : 'Hiện tất cả đáp án để dò bài'}
+                {revealAllList ? 'Che đáp án' : 'Hiện tất cả đáp án'}
               </button>
             </div>
           </div>
@@ -831,7 +1050,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
               <thead>
                 <tr>
                   <th style={{ width: 52 }}>STT</th>
-                  <th>Nghĩa tiếng Việt (nhìn để viết ra giấy)</th>
+                  <th>Nghĩa tiếng Việt (bấm loa để nghe đọc)</th>
                   <th style={{ width: 260 }}>Đáp án (bấm để lật từng dòng)</th>
                 </tr>
               </thead>
@@ -839,13 +1058,32 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                 {activeWords.map((item, idx) => {
                   const isShown = revealAllList || Boolean(revealedListIds[item.id]);
                   const charCount = extractHanziChars(item.word).length;
+                  const isCurrentlyReading = listReadingIdx === idx;
                   return (
-                    <tr key={`${item.id}-${idx}`}>
-                      <td style={{ fontWeight: 700, color: 'var(--ink-muted)' }}>
+                    <tr
+                      key={`${item.id}-${idx}`}
+                      ref={(el) => {
+                        listRowRefs.current[idx] = el;
+                      }}
+                      className={isCurrentlyReading ? 'row-reading' : ''}
+                    >
+                      <td style={{ fontWeight: 700, color: isCurrentlyReading ? 'var(--vermilion)' : 'var(--ink-muted)' }}>
                         {String(idx + 1).padStart(2, '0')}
                       </td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className={`btn btn-ghost btn-icon ${isCurrentlyReading ? 'btn-soft-red' : ''}`}
+                            style={{ width: 30, height: 30, flexShrink: 0 }}
+                            onClick={() => {
+                              if (listReadingIdx >= 0) stopListReading();
+                              readVietnameseItem(item, idx);
+                            }}
+                            title="Đọc to nghĩa tiếng Việt dòng này"
+                          >
+                            <Volume2 size={15} />
+                          </button>
                           <span style={{ fontSize: 16, fontWeight: 600, color: 'var(--ink-primary)' }}>
                             {item.meaning}
                           </span>
@@ -881,7 +1119,7 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
                                 className="btn btn-ghost btn-icon"
                                 style={{ width: 28, height: 28 }}
                                 onClick={() => speakChinese(item.word)}
-                                title="Nghe phát âm"
+                                title="Nghe phát âm tiếng Trung"
                               >
                                 <Volume2 size={14} />
                               </button>
