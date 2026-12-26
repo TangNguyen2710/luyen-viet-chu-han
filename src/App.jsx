@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { pinyin } from 'pinyin-pro';
-import { PenTool, BookMarked, Grid2X2, Brush, Plus, CheckCircle2 } from 'lucide-react';
+import { PenTool, BookMarked, Grid2X2, Brush, Plus, CheckCircle2, ClipboardCheck } from 'lucide-react';
 import { INITIAL_VOCABULARY, extractHanziChars } from './data/vocabulary';
 import WritingStudio from './components/WritingStudio';
 import VocabularyLibrary from './components/VocabularyLibrary';
 import RadicalsExplorer from './components/RadicalsExplorer';
 import StrokesGuide from './components/StrokesGuide';
+import PaperReview from './components/PaperReview';
 import AddWordModal from './components/AddWordModal';
 
 const STORAGE_KEY = 'macduong_hanzi_vocab_v1';
@@ -95,6 +96,31 @@ export default function App() {
       meaning: labelNote || 'Chữ tra cứu nhanh (bấm "Lưu vào Kho từ" để lưu lại)',
       level: 'Tra nhanh',
       category: 'Tra nhanh',
+      practiceCount: 0,
+    });
+    setActiveTab('studio');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePracticeFromReview = (reviewItem) => {
+    if (!reviewItem?.word) return;
+    const cleaned = extractHanziChars(reviewItem.word).join('');
+    if (!cleaned) return;
+    const existing = vocabulary.find((w) => w.word === cleaned);
+    if (existing) {
+      setAdhocWord(null);
+      setSelectedWordId(existing.id);
+      setActiveTab('studio');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setAdhocWord({
+      id: `adhoc-${cleaned}`,
+      word: cleaned,
+      pinyin: reviewItem.pinyin || pinyin(cleaned, { toneType: 'symbol' }),
+      meaning: reviewItem.meaning || 'Từ ôn tập HSK 1–2',
+      level: reviewItem.lessonCode || 'HSK 1–2',
+      category: reviewItem.lessonTitle || 'Ôn tập HSK',
       practiceCount: 0,
     });
     setActiveTab('studio');
@@ -263,6 +289,15 @@ export default function App() {
 
             <button
               type="button"
+              className={`nav-tab ${activeTab === 'review' ? 'active' : ''}`}
+              onClick={() => setActiveTab('review')}
+            >
+              <ClipboardCheck size={15} />
+              Ôn tập (Ghi giấy)
+            </button>
+
+            <button
+              type="button"
               className={`nav-tab ${activeTab === 'vocab' ? 'active' : ''}`}
               onClick={() => setActiveTab('vocab')}
             >
@@ -321,6 +356,13 @@ export default function App() {
             onInspectRadical={handleInspectRadical}
             recentWords={vocabulary}
             onSelectWord={handleSelectWordForStudio}
+          />
+        )}
+
+        {activeTab === 'review' && (
+          <PaperReview
+            vocabulary={vocabulary}
+            onPracticeWord={handlePracticeFromReview}
           />
         )}
 
