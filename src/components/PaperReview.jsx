@@ -49,11 +49,11 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
   // Tùy chọn hỗ trợ đọc & hiển thị
   const [showCharCountHint, setShowCharCountHint] = useState(false);
   const [autoReadMode, setAutoReadMode] = useState('off'); // 'off' | 'vi' | 'zh'
-  const [speechRate, setSpeechRate] = useState(0.95);
+  const [speechRate, setSpeechRate] = useState(1);
   const [readWithNumber, setReadWithNumber] = useState(true);
   const [repeatTwice, setRepeatTwice] = useState(false);
   const [viVoices, setViVoices] = useState([]);
-  const [selectedViVoice, setSelectedViVoice] = useState('');
+  const [selectedViVoice, setSelectedViVoice] = useState('online');
 
   // Tự động chuyển từ (chế độ Từng từ một)
   const [autoSeconds, setAutoSeconds] = useState(0); // 0 = tắt, 5, 8, 12, 15
@@ -475,27 +475,25 @@ export default function PaperReview({ vocabulary, onPracticeWord }) {
               onChange={(e) => setSpeechRate(Number(e.target.value))}
               title="Tốc độ đọc"
             >
-              <option value={0.78}>Tốc độ: Chậm</option>
-              <option value={0.95}>Tốc độ: Vừa</option>
-              <option value={1.15}>Tốc độ: Nhanh</option>
+              <option value={0.8}>Tốc độ: Chậm</option>
+              <option value={1}>Tốc độ: Vừa</option>
+              <option value={1.2}>Tốc độ: Nhanh</option>
             </select>
 
-            {viVoices.length > 1 && (
-              <select
-                className="form-control"
-                style={{ width: 'auto', maxWidth: 190, padding: '5px 9px', fontSize: 12.5 }}
-                value={selectedViVoice}
-                onChange={(e) => setSelectedViVoice(e.target.value)}
-                title="Chọn giọng đọc tiếng Việt"
-              >
-                <option value="">Giọng Việt mặc định</option>
-                {viVoices.map((v) => (
-                  <option key={v.voiceURI} value={v.voiceURI}>
-                    {v.name.replace(/Microsoft |Online \(Natural\) - Vietnamese \(Vietnam\)/g, '').trim() || v.name}
-                  </option>
-                ))}
-              </select>
-            )}
+            <select
+              className="form-control"
+              style={{ width: 'auto', maxWidth: 210, padding: '5px 9px', fontSize: 12.5 }}
+              value={selectedViVoice}
+              onChange={(e) => setSelectedViVoice(e.target.value)}
+              title="Chọn nguồn giọng đọc tiếng Việt"
+            >
+              <option value="online">Giọng Việt Online (chuẩn)</option>
+              {viVoices.map((v) => (
+                <option key={v.voiceURI} value={v.voiceURI}>
+                  Máy: {v.name.replace(/Microsoft |Online \(Natural\) - Vietnamese \(Vietnam\)/g, '').trim() || v.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
